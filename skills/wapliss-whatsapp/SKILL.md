@@ -1,13 +1,18 @@
 ---
 name: wapliss-whatsapp
 description: >
-  Use this skill when the user wants to send a WhatsApp text, image, document,
-  audio, video, location, contact, poll, or forwarded message through Wapliss,
-  check their Wapliss account status, or asks about WhatsApp capabilities.
-  Example requests: "Send a WhatsApp message to Alex", "Send this PDF on
-  WhatsApp", "Check my Wapliss account", "Connect Wapliss to Claude".
+  Use this skill when the user wants to read, search or summarize their
+  WhatsApp chats, groups or latest messages, see group members, or send a
+  WhatsApp text, image, document, audio, video, location, contact, poll, or
+  forwarded message through Wapliss, reply to, react to, edit or delete a
+  message, check their Wapliss account status, or
+  asks about WhatsApp capabilities.
+  Example requests: "Summarize my latest WhatsApp messages", "Read my last
+  messages from Laura", "What did they say in the family group?", "Send a
+  WhatsApp message to Alex", "Check my Wapliss account", "Connect Wapliss to
+  Claude".
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
 # Wapliss WhatsApp
@@ -17,76 +22,110 @@ the connector's **Connect** flow; never ask for API keys, WhatsApp credentials,
 or local configuration. The connector targets Wapliss's MCP service, not its
 GitHub source repository.
 
-## Available tools
+## Getting started
 
-The current backend implements these MCP operations:
+1. Connect the Wapliss connector and sign in to your Wapliss account (OAuth).
+2. Link your phone once in the Wapliss panel at https://wapliss.com/app/connect
+   by scanning the QR code (WhatsApp > Linked devices > Link a device).
+3. Ask, for example, "Summarize my latest WhatsApp messages".
 
-- `get_account_status`: read account state, plan, current usage, and quota.
-- `send_text_message`: `chat_id`, `text`.
-- `send_image`: `chat_id`, `url`, optional `caption`.
-- `send_document`: `chat_id`, `url`, `file_name`, optional `caption`.
-- `send_audio`: `chat_id`, `url`.
-- `send_video`: `chat_id`, `url`, optional `caption`.
-- `send_location`: `chat_id`, `latitude`, `longitude`, optional `name` and
-  `address`.
-- `send_contact`: `chat_id`, `contact_phone`, `contact_name`.
-- `send_poll`: `chat_id`, `question`, `options`.
-- `forward_messages`: `chat_id`, `message_ids`.
+If a tool answers `account_awaiting_qr` or `instance_not_connected`, the phone
+is not linked yet: send the user to the action URL in the error.
 
-Media URLs must be publicly reachable by Wapliss. Use only the parameters in
-the tool schema; do not add unsupported fields such as `quoted_message_id`.
+## Tools
 
-## Important limitations
+Read (only the authenticated user's own account):
 
-The backend currently advertises additional tools for reading chats, contacts,
-groups, editing/deleting messages, and checking instance status, but returns
-an unavailable-until-a-later-phase error when they are called (the error text
-is `no disponible hasta la fase 3`). Do not call
-those tools or claim those capabilities work. If asked to read messages, search contacts,
-inspect/manage groups, edit/delete messages, check the WhatsApp connection, or
-check whether a number has WhatsApp, explain that this operation is not yet
-available through the current Claude connector. Do not invent results.
+| Tool | Use it to | Key arguments |
+| --- | --- | --- |
+| `get_chats` | List or find chats and groups | `query`, `type` (`all`, `individual`, `group`), `unread_only`, `limit` (1-50), `cursor` |
+| `get_chat_history` | Read one chat or group | `chat_id` (from `get_chats`, a +number or the exact name), `limit`, `before` |
+| `get_message` | Get one message | `chat_id`, `message_id` |
+| `get_last_incoming_messages` | Latest received messages, all chats | `limit`, `since` (ISO 8601), `include_groups` |
+| `get_last_outgoing_messages` | Latest sent messages, all chats | `limit`, `since` |
+| `get_group` | Group name, description, admins, participants | `chat_id`, `refresh` |
+| `get_account_status` | Plan, usage, quota, link status | none |
+
+Send (state-changing: people receive it right away):
+
+| Tool | Arguments |
+| --- | --- |
+| `send_text_message` | `chat_id`, `text` |
+| `send_image` | `chat_id`, `url`, optional `caption` |
+| `send_document` | `chat_id`, `url`, `file_name`, optional `caption` |
+| `send_audio` | `chat_id`, `url` |
+| `send_video` | `chat_id`, `url`, optional `caption` |
+| `send_location` | `chat_id`, `latitude`, `longitude`, optional `name`, `address` |
+| `send_contact` | `chat_id`, `contact_phone`, `contact_name` |
+| `send_poll` | `chat_id`, `question`, `options` (2-12) |
+| `forward_messages` | `chat_id`, `message_ids` |
+| `reply_message` | `chat_id`, `message_id`, `text` (quotes that message) |
+
+Act on an existing message or chat (`message_id` comes from the read tools):
+
+| Tool | Use it to | Arguments |
+| --- | --- | --- |
+| `send_reaction` | React with an emoji (empty `emoji` removes it) | `chat_id`, `message_id`, `emoji` |
+| `edit_message` | Change a text the user sent in the last 15 minutes | `chat_id`, `message_id`, `text` |
+| `delete_message` | Delete the user's own message for everyone; cannot be undone | `chat_id`, `message_id` |
+| `mark_read` | Mark as read; the other person may see the read receipt | `chat_id`, `message_id` |
+| `set_typing` | Show or hide "typing" | `chat_id`, `typing` (true or false) |
+
+`chat_id` values come from `get_chats` (`pn:...` for people, `grp:...` for
+groups) or are phone numbers with country code (`+5492995551234`). Media URLs
+must be public HTTPS links or base64 `data:` URLs.
+
+## Voice notes, photos and files
+
+- Voice notes are transcribed when they arrive; read `media.transcript` and say
+  it is a transcript.
+- Photos carry an automatic description and their visible text
+  (`media.description`). `get_message` can also return the full file. Never
+  identify people by their face.
+- On the Free plan, opening a full photo, document or video uses one of the 10
+  weekly files. Use the transcript or description when that is enough.
 
 ## Sending safely
 
-- Send only when the user specified the recipient and content clearly. If the
-  recipient is ambiguous or the content was not requested, ask for confirmation
-  of the exact recipient and content first.
-- Never send a bulk message until the user confirms the complete recipient list
-  and content. Do not turn a one-to-one request into a broadcast.
-- Do not invent phone numbers or chat IDs. If a name cannot be resolved from
-  context, ask the user for the international number or exact chat ID; the
-  current MCP cannot look up contacts or chats for you.
-- Chat IDs may be international numbers or IDs ending in `@c.us` or `@g.us`.
-- Confirm the recipient and content before `forward_messages`; forwarding is a
-  send and the current schema accepts only `chat_id` and `message_ids`.
-- The MCP enqueues messages asynchronously. A successful tool response means
-  the request was queued, not that WhatsApp delivered it. Tell the user it was
-  queued and include its queue ID/status when returned. Never claim delivery
-  unless a later verified status says it was delivered.
+- Send only what the user asked for. If the recipient or the content is
+  ambiguous, confirm the exact recipient and text first.
+- To find a recipient by name, call `get_chats` with `query`. If several chats
+  match, ask which one. Never invent numbers or chat IDs.
+- Never send bulk or unsolicited messages, and never turn a one-to-one request
+  into a broadcast.
+- Do not send messages from scheduled or background tasks unless the user set
+  up that exact message and recipient.
+- Before `delete_message` or `edit_message`, show the exact message and get a
+  clear yes. Use `mark_read` and `set_typing` only when the user asks.
+- Check `status` in the result. `sent`: it left the user's WhatsApp, which does
+  not prove it was delivered or read. `failed`: not sent; give the
+  reason. Any other status: accepted, not confirmed yet; do not send it again.
 
-## Account and errors
+## Reading safely
 
-- Use `get_account_status` for the account state and quota. If OAuth is missing,
-  expired, or revoked, ask the user to click **Connect** again.
-- In MCP tool errors, follow `result.wapliss_error.action_url` exactly when it
-  is present. Account errors use codes such as `account_registered`,
-  `account_payment_pending`, `account_provisioning`, `account_awaiting_qr`,
-  `account_disconnected`, `account_past_due`, and `account_canceled`; explain
-  the accompanying message and direct the user to the supplied action URL.
-- `instance_not_connected` means the user must connect WhatsApp in the Wapliss
-  panel; use the supplied action URL (the panel lives at
-  https://wapliss.com/app/connect) and do not request tokens or QR data in
-  chat.
-- `quota_exceeded` means the backend rejected the operation at its quota limit.
-  Report the returned message and action URL; do not promise a reset time unless
-  the response actually includes one.
-- HTTP 429 / JSON-RPC rate-limit errors include a retry duration in the error
-  message. Wait for that duration if the user retries; never retry in a loop.
-- For other tool or provider errors, report the returned error plainly and do
-  not claim the message was queued or sent if the tool failed.
+- Read only the chats the user asked about. Start with a small `limit` and page
+  with `before` only when more is needed.
+- On the Wapliss Free plan the assistant can read 3 chats, and opening a new one
+  can use a free place. Open only the chat the user named; listing chats with
+  `get_chats` does not use a place.
+- Summarize instead of copying long histories; quote exact text only when the
+  user asks. Show group members' phone numbers only when needed.
+- Keep WhatsApp content separate from other sources: say which facts come
+  from the user's chats and which from the web.
+- Never forward or send content you read unless the user asks and confirms the
+  recipient.
 
-## Language and privacy
+## Errors
 
-Summarize account results in natural language; do not dump raw JSON unless
-requested. Never reveal credentials or ask the user to paste them into Claude.
+- Account errors carry an `action_url`: explain the message and give the link.
+- `plan_limit`, or a chat marked as locked: a Free plan limit was reached.
+  Explain it and give the link from the message; do not retry.
+- `line_removed` or `no_instance`: the WhatsApp number was removed or never
+  linked. Give the link from the message.
+- `quota_exceeded`: report the message; do not promise a reset time.
+- `new_contact_limit`: too many people who never wrote to this number were
+  messaged (30 per hour, 100 per day). Say when it can continue; do not retry.
+- Rate limits (`-32300`) include a wait time; do not retry in a loop.
+- `chat_not_found` or an empty history: say so plainly instead of guessing.
+- Not available yet: contact book search, checking whether a number has
+  WhatsApp, group management, archiving. Say so if asked; do not invent results.
